@@ -1,0 +1,284 @@
+package com.securetether.client;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class SecureTetherVpnService extends VpnService {
+
+    public static final String LOG_FILE_NAME = "orbic_vpn_log.txt";
+
+    private static final String TAG = "SecureTether";
+    private static final String CHANNEL = "securetether_vpn";
+    private static final int NOTIFICATION_ID = 4438;
+    private static final int DEFAULT_PORT = 4438;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final Object logLock = new Object();
+
+    private Thread worker;
+    private Socket socket;
+    private ParcelFileDescriptor vpnInterface;
+    private ParcelFileDescriptor socketDescriptor;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+        logMessage("VPN service created");
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) {
+            logMessage("Service received a null start intent");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        final String host = intent.getStringExtra("host");
+        final String passphrase = intent.getStringExtra("passphrase");
+        final int port = intent.getIntExtra("port", DEFAULT_PORT);
+
+        if (host == null || host.trim().length() == 0
+			|| port < 1 || port > 65535
+			|| passphrase == null || passphrase.length() < 20) {
+            logMessage("Invalid host, port, or passphrase");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (!running.compareAndSet(false, true)) {
+            logMessage("A tunnel is already starting or running");
+            return START_NOT_STICKY;
+        }
+
+        startForeground(
+			NOTIFICATION_ID,
+			buildNotification("Connecting to " + host + ":" + port)
+        );
+
+        logMessage("Starting connection to " + host + ":" + port);
+
+        worker = new Thread(new Runnable() {
+				@Override
+				public void run() {
+					runTunnel(host.trim(), port, passphrase);
+				}
+			}, "SecureTether-VPN");
+
+        worker.start();
+        return START_NOT_STICKY;
+    }
+
+    private void runTunnel(String host, int port, String passphrase) {
+        try {
+            logMessage("Connecting to " + host + ":" + port);
+
+            socket = new Socket();
+            socket.bind(null);
+
+            boolean protectedSocket = protect(socket);
+            logMessage("Socket bound: " + socket.isBound());
+            logMessage("Socket protected: " + protectedSocket);
+
+            if (!protectedSocket) {
+                throw new IllegalStateException(
+					"Could not protect tunnel socket"
+                );
+            }
+
+            socket.connect(new InetSocketAddress(host, port), 10000);
+            socket.setTcpNoDelay(true);
+            socket.setKeepAlive(true);
+            logMessage("Protected TCP connection established");
+
+            Builder builder = new Builder();
+            builder.setSession("SecureTether");
+            builder.setMtu(1400);
+            builder.addAddress("10.77.0.2", 30);
+            builder.addRoute("0.0.0.0", 0);
+            builder.addAddress("fd77:77::2", 64);
+            builder.addRoute("::", 0);
+
+            vpnInterface = builder.establish();
+            if (vpnInterface == null) {
+                throw new IllegalStateException(
+					"Android refused VPN interface"
+                );
+            }
+
+            socketDescriptor = ParcelFileDescriptor.fromSocket(socket);
+
+            logMessage("VPN interface established");
+            logMessage("Starting native encrypted transport");
+
+            int result = NativeTunnel.run(
+				vpnInterface.getFd(),
+				socketDescriptor.getFd(),
+				passphrase
+            );
+
+            logMessage("Native tunnel stopped with result " + result);
+
+        } catch (Exception e) {
+            logMessage("VPN connection failed: " + e.toString());
+            Log.e(TAG, "VPN connection failed", e);
+
+        } finally {
+            running.set(false);
+            closeResources();
+            logMessage("Tunnel resources closed");
+            stopForeground(true);
+            stopSelf();
+        }
+    }
+
+    private void logMessage(String message) {
+        String timestamp = new SimpleDateFormat(
+			"yyyy-MM-dd HH:mm:ss.SSS",
+			Locale.US
+        ).format(new Date());
+
+        String line = timestamp + " " + message;
+
+        Log.i(TAG, message);
+
+        synchronized (logLock) {
+            FileOutputStream fileOutput = null;
+            PrintWriter writer = null;
+
+            try {
+                fileOutput = openFileOutput(
+					LOG_FILE_NAME,
+					MODE_APPEND
+                );
+                writer = new PrintWriter(
+					new OutputStreamWriter(fileOutput, "UTF-8")
+                );
+                writer.println(line);
+                writer.flush();
+            } catch (Exception e) {
+                Log.e(TAG, "Could not write app log file", e);
+            } finally {
+                if (writer != null) {
+                    writer.close();
+                } else if (fileOutput != null) {
+                    try {
+                        fileOutput.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private synchronized void closeResources() {
+        try {
+            if (socketDescriptor != null) {
+                socketDescriptor.close();
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            if (vpnInterface != null) {
+                vpnInterface.close();
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            if (socket != null) {
+                socket.close();
+            }
+        } catch (Exception ignored) {
+        }
+
+        socketDescriptor = null;
+        vpnInterface = null;
+        socket = null;
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+				CHANNEL,
+				"SecureTether VPN",
+				NotificationManager.IMPORTANCE_LOW
+            );
+
+            NotificationManager manager =
+				getSystemService(NotificationManager.class);
+
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private Notification buildNotification(String message) {
+        Notification.Builder builder;
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            builder = new Notification.Builder(this, CHANNEL);
+        } else {
+            builder = new Notification.Builder(this);
+        }
+
+        return builder
+			.setContentTitle("SecureTether")
+			.setContentText(message)
+			.setSmallIcon(android.R.drawable.stat_sys_warning)
+			.setOngoing(true)
+			.build();
+    }
+
+    @Override
+    public void onDestroy() {
+        running.set(false);
+        closeResources();
+        logMessage("VPN service destroyed");
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRevoke() {
+        running.set(false);
+        closeResources();
+        logMessage("VPN permission revoked");
+        stopSelf();
+        super.onRevoke();
+    }
+}
+
+final class NativeTunnel {
+
+    static {
+        System.loadLibrary("securetether_jni");
+    }
+
+    private NativeTunnel() {
+    }
+
+    static native int run(
+		int tunFd,
+		int socketFd,
+		String passphrase
+    );
+}
