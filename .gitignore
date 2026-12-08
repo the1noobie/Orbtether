@@ -1,1 +1,10 @@
-/build
+# Local Android build output
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Host build output
+OrbSecureTetherHost/orbic_host
+OrbSecureTetherHost/*.o
