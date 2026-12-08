@@ -18,6 +18,7 @@
 #include <sys/time.h>
 
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 
 #include <linux/if.h>
@@ -243,10 +244,12 @@ static int noise_handshake(
     int action;
     int err;
     unsigned int steps = 0;
+    const char *stage = "initialization";
 
     *send_cipher = NULL;
     *recv_cipher = NULL;
 
+    stage = "creating Noise responder";
     err = noise_handshakestate_new_by_name(
         &state,
         "Noise_NNpsk0_25519_ChaChaPoly_SHA256",
@@ -257,10 +260,12 @@ static int noise_handshake(
         return -1;
     }
 
+    stage = "installing pre-shared key";
     err = noise_handshakestate_set_pre_shared_key(state, key, KEY_SIZE);
     if (err != 0)
         goto fail;
 
+    stage = "starting Noise handshake";
     err = noise_handshakestate_start(state);
     if (err != 0)
         goto fail;
@@ -269,6 +274,7 @@ static int noise_handshake(
         action = noise_handshakestate_get_action(state);
 
         if (action == NOISE_ACTION_WRITE_MESSAGE) {
+            stage = "writing handshake message";
             noise_buffer_init(message);
             noise_buffer_set_output(message, buffer, sizeof(buffer));
 
@@ -282,6 +288,7 @@ static int noise_handshake(
                 goto fail;
 
         } else if (action == NOISE_ACTION_READ_MESSAGE) {
+            stage = "waiting for Android handshake message";
             if (receive_frame(fd, buffer, &length) != 0)
                 goto fail;
 
@@ -295,6 +302,7 @@ static int noise_handshake(
                 goto fail;
 
         } else if (action == NOISE_ACTION_SPLIT) {
+            stage = "splitting Noise cipher states";
             err = noise_handshakestate_split(
                 state, send_cipher, recv_cipher);
 
@@ -324,7 +332,13 @@ fail:
         *recv_cipher = NULL;
     }
 
-    logmsg("ERROR", "Noise handshake failed");
+    {
+        char detail[192];
+        snprintf(detail, sizeof(detail),
+                 "Noise handshake failed at %s (Noise error=%d, errno=%d: %s)",
+                 stage, err, errno, strerror(errno));
+        logmsg("ERROR", detail);
+    }
     return -1;
 }
 
@@ -445,9 +459,13 @@ static void handle_client(int client_fd, const uint8_t key[KEY_SIZE])
     NoiseCipherState *send_cipher = NULL;
     NoiseCipherState *recv_cipher = NULL;
     struct timeval timeout;
+    int one = 1;
 
     timeout.tv_sec = 15;
     timeout.tv_usec = 0;
+
+    setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    setsockopt(client_fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
 
     setsockopt(
         client_fd, SOL_SOCKET, SO_RCVTIMEO,
@@ -457,7 +475,7 @@ static void handle_client(int client_fd, const uint8_t key[KEY_SIZE])
         client_fd, SOL_SOCKET, SO_SNDTIMEO,
         &timeout, sizeof(timeout));
 
-    logmsg("INFO", "Android client connected");
+    logmsg("INFO", "Android client accepted; beginning Noise handshake");
 
     if (noise_handshake(
             client_fd, key, &send_cipher, &recv_cipher) != 0)

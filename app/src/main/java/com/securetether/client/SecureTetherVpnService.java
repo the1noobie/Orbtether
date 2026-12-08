@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.FileOutputStream;
@@ -35,6 +36,7 @@ public class SecureTetherVpnService extends VpnService {
     private Socket socket;
     private ParcelFileDescriptor vpnInterface;
     private ParcelFileDescriptor socketDescriptor;
+    private long connectionStartedAt;
 
     @Override
     public void onCreate() {
@@ -88,6 +90,7 @@ public class SecureTetherVpnService extends VpnService {
 
     private void runTunnel(String host, int port, String passphrase) {
         try {
+            connectionStartedAt = SystemClock.elapsedRealtime();
             logMessage("Connecting to " + host + ":" + port);
 
             socket = new Socket();
@@ -106,15 +109,16 @@ public class SecureTetherVpnService extends VpnService {
             socket.connect(new InetSocketAddress(host, port), 10000);
             socket.setTcpNoDelay(true);
             socket.setKeepAlive(true);
-            logMessage("Protected TCP connection established");
+            logMessage("Protected TCP connection established in "
+                + elapsedSeconds() + " seconds");
 
             Builder builder = new Builder();
             builder.setSession("SecureTether");
             builder.setMtu(1400);
             builder.addAddress("10.77.0.2", 30);
             builder.addRoute("0.0.0.0", 0);
-            builder.addAddress("fd77:77::2", 64);
-            builder.addRoute("::", 0);
+            // The Orbic host currently forwards IPv4 only. Do not install
+            // an IPv6 default route until end-to-end IPv6 is implemented.
 
             vpnInterface = builder.establish();
             if (vpnInterface == null) {
@@ -125,8 +129,9 @@ public class SecureTetherVpnService extends VpnService {
 
             socketDescriptor = ParcelFileDescriptor.fromSocket(socket);
 
-            logMessage("VPN interface established");
-            logMessage("Starting native encrypted transport");
+            logMessage("IPv4-only VPN interface established");
+            logMessage("Starting native encrypted transport; elapsed "
+                + elapsedSeconds() + " seconds");
 
             int result = NativeTunnel.run(
 				vpnInterface.getFd(),
@@ -134,11 +139,18 @@ public class SecureTetherVpnService extends VpnService {
 				passphrase
             );
 
-            logMessage("Native tunnel stopped with result " + result);
+            logMessage("Native tunnel stopped with result " + result
+                + " after " + elapsedSeconds() + " seconds");
 
         } catch (Exception e) {
             logMessage("VPN connection failed: " + e.toString());
             Log.e(TAG, "VPN connection failed", e);
+
+        } catch (Throwable t) {
+            // JNI linkage/runtime failures are Errors, not Exceptions.
+            // Record them and still run the resource cleanup below.
+            logMessage("Fatal native/JNI failure: " + t.toString());
+            Log.e(TAG, "Fatal native/JNI failure", t);
 
         } finally {
             running.set(false);
@@ -147,6 +159,14 @@ public class SecureTetherVpnService extends VpnService {
             stopForeground(true);
             stopSelf();
         }
+    }
+
+    private String elapsedSeconds() {
+        if (connectionStartedAt == 0) {
+            return "unknown";
+        }
+        return String.format(Locale.US, "%.3f",
+            (SystemClock.elapsedRealtime() - connectionStartedAt) / 1000.0);
     }
 
     private void logMessage(String message) {
