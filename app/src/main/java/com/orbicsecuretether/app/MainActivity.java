@@ -63,6 +63,15 @@ public class MainActivity extends Activity {
 				}
 			});
 
+        Button diagnosticsButton = new Button(this);
+        diagnosticsButton.setText("DEVICE DIAGNOSTICS");
+        layout.addView(diagnosticsButton, buttonParams());
+        diagnosticsButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, DiagnosticsActivity.class));
+            }
+        });
+
         setContentView(layout);
     }
 
