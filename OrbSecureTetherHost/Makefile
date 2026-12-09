@@ -2,10 +2,10 @@ CC ?= cc
 CPPFLAGS ?= -Iinclude
 CFLAGS ?= -O2 -Wall -Wextra -Wpedantic
 LDFLAGS ?=
-LDLIBS ?= -lnoise -lsodium
+LDLIBS ?= -lnoise -lsodium -pthread
 
 TARGET := orbic_host
-SOURCES := orbic_host.c packet_tunnel.c
+SOURCES := orbic_host.c packet_tunnel.c diagnostics_server.c
 
 .PHONY: all clean
 all: $(TARGET)
