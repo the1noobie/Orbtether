@@ -51,7 +51,7 @@ The host also starts an authenticated, read-only diagnostics listener on `192.16
 
 **Deployment requirement:** rebuild and deploy the Orbic host with `diagnostics_server.c` and the updated Makefile, then start it with `start-host-debug.sh`. The existing running host binary will not gain the diagnostics port until replaced and restarted.
 
-**Known limit:** the repository still contains only the prebuilt Android JNI library, not its source. Android-side Java logs and exceptions are captured, and Orbic-side C/packet logs are captured, but internal messages emitted only inside the prebuilt JNI library cannot be added or guaranteed until its source is available. System-wide Android logcat is also not collected by this app.
+**Known limit:** the repository still contains only the prebuilt Android JNI library, not its source. Android-side Java logs and exceptions are captured, and Orbic-side C/packet logs are captured, but internal messages emitted only inside the prebuilt JNI library cannot be added or guaranteed until its source is available. An optional, user-triggered root logcat snapshot (last 4,000 lines) is available in Diagnostics; continuous background logcat capture is not enabled.
 
 ## Safety and testing
 
