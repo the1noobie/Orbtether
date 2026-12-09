@@ -116,7 +116,10 @@ public class SecureTetherVpnService extends VpnService {
             builder.setSession("SecureTether");
             builder.setMtu(1400);
             builder.addAddress("10.77.0.2", 30);
-            builder.addRoute("0.0.0.0", 0);
+            addRoutesExceptSubnet(builder, "192.168.1.0", 24);
+            builder.addDnsServer("192.168.1.1");
+            logMessage("VPN routes installed; bypassing Orbic LAN 192.168.1.0/24");
+            logMessage("VPN DNS server set to 192.168.1.1");
             // The Orbic host currently forwards IPv4 only. Do not install
             // an IPv6 default route until end-to-end IPv6 is implemented.
 
@@ -159,6 +162,48 @@ public class SecureTetherVpnService extends VpnService {
             stopForeground(true);
             stopSelf();
         }
+    }
+
+
+    private void addRoutesExceptSubnet(
+            Builder builder, String subnetAddress, int prefixLength) {
+        if (prefixLength < 1 || prefixLength > 32) {
+            throw new IllegalArgumentException("Invalid subnet prefix");
+        }
+        long network = ipv4ToLong(subnetAddress);
+        long fullMask = 0xFFFFFFFFL;
+        long networkMask = (fullMask << (32 - prefixLength)) & fullMask;
+        network &= networkMask;
+
+        for (int prefix = 0; prefix < prefixLength; prefix++) {
+            int bitPosition = 31 - prefix;
+            long bit = 1L << bitPosition;
+            long parentMask = prefix == 0 ? 0L
+                    : (fullMask << (32 - prefix)) & fullMask;
+            long siblingBase = network & parentMask;
+            if ((network & bit) == 0L) siblingBase |= bit;
+            builder.addRoute(longToIpv4(siblingBase), prefix + 1);
+        }
+    }
+
+    private long ipv4ToLong(String address) {
+        String[] parts = address.split("\\.");
+        if (parts.length != 4) throw new IllegalArgumentException("Invalid IPv4 address");
+        long value = 0L;
+        for (String part : parts) {
+            int octet = Integer.parseInt(part);
+            if (octet < 0 || octet > 255) throw new IllegalArgumentException("Invalid IPv4 octet");
+            value = (value << 8) | octet;
+        }
+        return value & 0xFFFFFFFFL;
+    }
+
+    private String longToIpv4(long address) {
+        long value = address & 0xFFFFFFFFL;
+        return ((value >>> 24) & 255) + "."
+                + ((value >>> 16) & 255) + "."
+                + ((value >>> 8) & 255) + "."
+                + (value & 255);
     }
 
     private String elapsedSeconds() {
