@@ -77,6 +77,11 @@ public class DiagnosticsActivity extends Activity {
         root.addView(refresh);
         refresh.setOnClickListener(v -> showLogs());
 
+        Button captureLogcat = new Button(this);
+        captureLogcat.setText("CAPTURE ANDROID SYSTEM LOGCAT (ROOT)");
+        root.addView(captureLogcat);
+        captureLogcat.setOnClickListener(v -> captureRootLogcat());
+
         Button fetch = new Button(this);
         fetch.setText("FETCH ORBIC HOST LOGS");
         root.addView(fetch);
@@ -141,7 +146,62 @@ public class DiagnosticsActivity extends Activity {
         } catch (Exception e) {
             out.append("Unable to read Android log: ").append(e).append('\n');
         }
+        out.append("\\n===== ANDROID SYSTEM LOGCAT (ROOT SNAPSHOT) =====\\n");
+        out.append(readSavedLogcat());
         return out.toString();
+    }
+
+    private String readSavedLogcat() {
+        try {
+            FileInputStream in = openFileInput("android_logcat.txt");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            in.close();
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "No root logcat snapshot captured yet.\\n";
+        }
+    }
+
+    private void captureRootLogcat() {
+        Toast.makeText(this,"Requesting root and capturing recent Android system logs...",Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            String result;
+            try {
+                Process process = Runtime.getRuntime().exec(
+                        new String[]{"su","-c","logcat -d -v threadtime -t 4000"});
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                InputStream in = process.getInputStream();
+                byte[] buffer = new byte[4096];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    if (bytes.size() + n > 2 * 1024 * 1024) break;
+                    bytes.write(buffer,0,n);
+                }
+                in.close();
+                int exit = process.waitFor();
+                result = bytes.toString("UTF-8");
+                String secret = passphraseInput.getText().toString();
+                if (secret.length() >= 20) result = result.replace(secret,"[REDACTED]");
+                if (exit != 0) result = "ROOT LOGCAT FAILED (exit " + exit + ")\\n" + result;
+                java.io.FileOutputStream file = openFileOutput("android_logcat.txt", MODE_PRIVATE);
+                file.write(result.getBytes(Charset.forName("UTF-8")));
+                file.close();
+            } catch (Exception e) {
+                result = "ROOT LOGCAT FAILED: " + e + "\\n";
+            }
+            final String snapshot = result;
+            runOnUiThread(() -> {
+                showLogs();
+                Toast.makeText(this,
+                        snapshot.startsWith("ROOT LOGCAT FAILED")
+                                ? "Root logcat capture failed"
+                                : "Android system logcat captured",
+                        Toast.LENGTH_LONG).show();
+            });
+        },"OrbSecureTether-Logcat").start();
     }
 
     private void showLogs() {
