@@ -111,7 +111,22 @@ public class DiagnosticsActivity extends Activity {
         root.addView(scroll,sp);
 
         setContentView(root);
+        hostLog = readSavedHostLog();
         showLogs();
+    }
+
+    private String readSavedHostLog() {
+        try {
+            FileInputStream in = openFileInput("orbic_host_log.txt");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            in.close();
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "Orbic log has not been retrieved yet.\\n";
+        }
     }
 
     private String readAndroidLogs() {
@@ -156,6 +171,13 @@ public class DiagnosticsActivity extends Activity {
                         + "Android logs remain available locally.\n";
             }
             final String finalResult = result;
+            if (!finalResult.startsWith("HOST LOG RETRIEVAL FAILED")) {
+                try {
+                    java.io.FileOutputStream saved = openFileOutput("orbic_host_log.txt", MODE_PRIVATE);
+                    saved.write(finalResult.getBytes(Charset.forName("UTF-8")));
+                    saved.close();
+                } catch (Exception ignored) {}
+            }
             runOnUiThread(() -> {
                 hostLog = finalResult;
                 showLogs();
