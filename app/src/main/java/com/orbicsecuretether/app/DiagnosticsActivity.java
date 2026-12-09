@@ -146,7 +146,7 @@ public class DiagnosticsActivity extends Activity {
         } catch (Exception e) {
             out.append("Unable to read Android log: ").append(e).append('\n');
         }
-        out.append("\\n===== ANDROID SYSTEM LOGCAT (ROOT SNAPSHOT) =====\\n");
+        out.append("\n===== ANDROID SYSTEM LOGCAT (ROOT SNAPSHOT) =====\n");
         out.append(readSavedLogcat());
         return out.toString();
     }
@@ -161,12 +161,13 @@ public class DiagnosticsActivity extends Activity {
             in.close();
             return out.toString("UTF-8");
         } catch (Exception e) {
-            return "No root logcat snapshot captured yet.\\n";
+            return "No root logcat snapshot captured yet.\n";
         }
     }
 
     private void captureRootLogcat() {
         Toast.makeText(this,"Requesting root and capturing recent Android system logs...",Toast.LENGTH_LONG).show();
+        final String secret = passphraseInput.getText().toString();
         new Thread(() -> {
             String result;
             try {
@@ -176,21 +177,19 @@ public class DiagnosticsActivity extends Activity {
                 InputStream in = process.getInputStream();
                 byte[] buffer = new byte[4096];
                 int n;
-                while ((n = in.read(buffer)) > 0) {
-                    if (bytes.size() + n > 2 * 1024 * 1024) break;
-                    bytes.write(buffer,0,n);
-                }
+                while ((n = in.read(buffer)) > 0) bytes.write(buffer,0,n);
                 in.close();
                 int exit = process.waitFor();
                 result = bytes.toString("UTF-8");
-                String secret = passphraseInput.getText().toString();
+                if (result.length() > 2 * 1024 * 1024)
+                    result = result.substring(result.length() - 2 * 1024 * 1024);
                 if (secret.length() >= 20) result = result.replace(secret,"[REDACTED]");
-                if (exit != 0) result = "ROOT LOGCAT FAILED (exit " + exit + ")\\n" + result;
+                if (exit != 0) result = "ROOT LOGCAT FAILED (exit " + exit + ")\n" + result;
                 java.io.FileOutputStream file = openFileOutput("android_logcat.txt", MODE_PRIVATE);
                 file.write(result.getBytes(Charset.forName("UTF-8")));
                 file.close();
             } catch (Exception e) {
-                result = "ROOT LOGCAT FAILED: " + e + "\\n";
+                result = "ROOT LOGCAT FAILED: " + e + "\n";
             }
             final String snapshot = result;
             runOnUiThread(() -> {
