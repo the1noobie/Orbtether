@@ -125,7 +125,7 @@ public class DiagnosticsActivity extends Activity {
             in.close();
             return out.toString("UTF-8");
         } catch (Exception e) {
-            return "Orbic log has not been retrieved yet.\\n";
+            return "Orbic log has not been retrieved yet.\n";
         }
     }
 
