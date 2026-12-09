@@ -32,6 +32,7 @@
 #include <noise/protocol/util.h>
 
 #include "include/packet_tunnel.h"
+#include "include/diagnostics_server.h"
 
 #define HOST_IP       "192.168.1.1"
 #define HOST_PORT     4438
@@ -45,6 +46,7 @@
 #define PASS_PATH     "/data/securetether/passphrase"
 
 static volatile sig_atomic_t running = 1;
+static unsigned char diagnostics_token[crypto_hash_sha256_BYTES];
 
 static const unsigned char kdf_salt[crypto_pwhash_SALTBYTES] = {
     'S','e','c','u','r','e','T','e','t','h','e','r','1','v','0','1'
@@ -144,6 +146,7 @@ static int derive_key(uint8_t key[KEY_SIZE])
         goto cleanup;
     }
 
+    crypto_hash_sha256(diagnostics_token, (const unsigned char *)passphrase, (unsigned long long)pass_len);
     logmsg("INFO", "Host encryption key derived");
     result = 0;
 
@@ -583,9 +586,15 @@ int main(void)
     if (derive_key(key) != 0)
         return 1;
 
+    if (diagnostics_server_start(diagnostics_token) != 0)
+        logmsg("ERROR", "Could not start authenticated diagnostics service");
+    else
+        logmsg("INFO", "Authenticated diagnostics service initialized");
+
     result = run_server(key);
 
     sodium_memzero(key, sizeof(key));
+    sodium_memzero(diagnostics_token, sizeof(diagnostics_token));
 
     return result == 0 ? 0 : 1;
 }

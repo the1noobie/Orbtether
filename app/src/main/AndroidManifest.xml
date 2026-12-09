@@ -14,6 +14,11 @@
         android:resizeableActivity="true">
 
         <activity
+            android:name=".DiagnosticsActivity"
+            android:label="Diagnostics"
+            android:exported="false" />
+
+        <activity
             android:name=".HostActivity"
             android:label="Host Mode"
             android:exported="false" />

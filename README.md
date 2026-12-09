@@ -41,6 +41,18 @@ The helper enables IPv4 forwarding, adds forwarding and masquerade rules for `10
 - The host binds a fixed address and has no init/service unit, deployment script, firewall cleanup path, or automatic cellular-interface discovery.
 - Validate that Android and host derive identical PSKs from the same credential before relying on the tunnel. Keep credentials out of source control and logs.
 
+## Combined Android and Orbic diagnostics
+
+The Android app includes a Device Diagnostics screen. It stores the Android VPN service log in app-private storage, preserves retrieved Orbic logs locally, and provides copy actions for the combined log or either device separately.
+
+The Orbic host writes stdout/stderr (including packet-tunnel diagnostics) to `/data/securetether/host.log` when started with `OrbSecureTetherHost/start-host-debug.sh`. The launcher keeps the log bounded and mode `0600`.
+
+The host also starts an authenticated, read-only diagnostics listener on `192.168.1.1:4440`. The Android diagnostics screen retrieves the host log using a fresh nonce and HMAC-SHA256 proof derived from the configured passphrase; the passphrase itself is not sent over the diagnostics connection. The host log is limited to the most recent 1 MiB per retrieval. The diagnostics listener is separate from the VPN data socket, so it can be queried without interrupting the host's TCP tunnel listener.
+
+**Deployment requirement:** rebuild and deploy the Orbic host with `diagnostics_server.c` and the updated Makefile, then start it with `start-host-debug.sh`. The existing running host binary will not gain the diagnostics port until replaced and restarted.
+
+**Known limit:** the repository still contains only the prebuilt Android JNI library, not its source. Android-side Java logs and exceptions are captured, and Orbic-side C/packet logs are captured, but internal messages emitted only inside the prebuilt JNI library cannot be added or guaranteed until its source is available. An optional, user-triggered root logcat snapshot (last 4,000 lines) is available in Diagnostics; continuous background logcat capture is not enabled.
+
 ## Safety and testing
 
 Use only devices and networks you own or are authorized to administer. Test first on an isolated network, verify DNS and IPv4/IPv6 behavior from the client, and confirm the Orbic's cellular routing and firewall rules before sending normal traffic. A successful TCP connection or Noise handshake alone does not demonstrate that internet forwarding, DNS handling, reconnection, or leak protection works.
