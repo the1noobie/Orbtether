@@ -13,6 +13,7 @@ import android.util.Log;
 import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.text.SimpleDateFormat;
@@ -146,13 +147,13 @@ public class SecureTetherVpnService extends VpnService {
                 + " after " + elapsedSeconds() + " seconds");
 
         } catch (Exception e) {
-            logMessage("VPN connection failed: " + e.toString());
+            logThrowable("VPN connection failed", e);
             Log.e(TAG, "VPN connection failed", e);
 
         } catch (Throwable t) {
             // JNI linkage/runtime failures are Errors, not Exceptions.
             // Record them and still run the resource cleanup below.
-            logMessage("Fatal native/JNI failure: " + t.toString());
+            logThrowable("Fatal native/JNI failure", t);
             Log.e(TAG, "Fatal native/JNI failure", t);
 
         } finally {
@@ -212,6 +213,18 @@ public class SecureTetherVpnService extends VpnService {
         }
         return String.format(Locale.US, "%.3f",
             (SystemClock.elapsedRealtime() - connectionStartedAt) / 1000.0);
+    }
+
+    private void logThrowable(String label, Throwable error) {
+        logMessage(label + ": " + String.valueOf(error));
+        StringWriter buffer = new StringWriter();
+        PrintWriter writer = new PrintWriter(buffer);
+        error.printStackTrace(writer);
+        writer.flush();
+        String[] lines = buffer.toString().split("\\r?\\n");
+        for (String line : lines) {
+            logMessage("STACKTRACE " + line);
+        }
     }
 
     private void logMessage(String message) {
