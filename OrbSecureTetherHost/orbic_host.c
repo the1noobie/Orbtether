@@ -594,6 +594,7 @@ int main(void)
     result = run_server(key);
 
     sodium_memzero(key, sizeof(key));
+    sodium_memzero(diagnostics_token, sizeof(diagnostics_token));
 
     return result == 0 ? 0 : 1;
 }
